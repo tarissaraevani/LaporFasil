@@ -15,14 +15,17 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from . import services
-from .forms import KomentarForm, LaporanForm, PengumumanForm, PerbaikanForm
+from .forms import KomentarForm, LaporanForm, PengumumanForm, PerbaikanForm, ProfileForm
 from .models import Komentar, Laporan, Lokasi, Pengumuman
 
 staf_only = user_passes_test(lambda u: u.is_staff, login_url="login")
 
 
-def beranda(request):
-    tab = request.GET.get("tab", "semua")
+def _render_laporan_list(request, default_tab="semua"):
+    if request.user.is_authenticated and request.user.is_staff:
+        return redirect("dashboard")
+
+    tab = request.GET.get("tab", default_tab) if default_tab == "semua" else default_tab
     kategori = request.GET.get("kategori", "")
     status_filter = request.GET.get("status", "")
     sort = request.GET.get("sort", "prioritas")
@@ -95,6 +98,20 @@ def beranda(request):
 
     return render(request, "beranda.html", {
         "laporan_list": laporan_list,
+        "map_reports": [
+            {
+                "floor": l.floor,
+                "x": float(l.map_x),
+                "y": float(l.map_y),
+                "judul": l.judul,
+                "lokasi": str(l.lokasi),
+                "status": l.get_status_display(),
+                "url": reverse("detail", args=[l.pk]),
+            }
+            for l in laporan_list
+            if l.map_x is not None and l.map_y is not None
+        ],
+        "floor_choices": Laporan.FLOOR_CHOICES,
         "tab": tab,
         "kategori": kategori,
         "status_filter": status_filter,
@@ -109,6 +126,57 @@ def beranda(request):
         "total_kampus": semua_laporan_count,
         "supported_ids": supported_ids,
     })
+
+
+def beranda(request):
+    return _render_laporan_list(request)
+
+
+def daftar_laporan(request):
+    return _render_laporan_list(request)
+
+
+@login_required
+def laporan_saya(request):
+    return _render_laporan_list(request, "saya")
+
+
+@login_required
+def didukung_saya(request):
+    return _render_laporan_list(request, "didukung")
+
+
+def mendesak(request):
+    return _render_laporan_list(request, "mendesak")
+
+
+def selesai(request):
+    return _render_laporan_list(request, "selesai")
+
+
+@login_required
+def profil(request):
+    if request.user.is_staff:
+        return redirect("dashboard")
+
+    laporan_user = Laporan.objects.filter(pelapor=request.user)
+    return render(request, "profil.html", {
+        "total_laporan": laporan_user.count(),
+        "total_proses": laporan_user.filter(status="dikerjakan").count(),
+        "total_selesai": laporan_user.filter(status="selesai").count(),
+        "total_didukung": request.user.dukungan.count(),
+        "recent_laporan": laporan_user[:5],
+    })
+
+
+@login_required
+def edit_profil(request):
+    form = ProfileForm(request.POST or None, instance=request.user)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Profil Anda berhasil diperbarui.")
+        return redirect("profil")
+    return render(request, "profil_edit.html", {"form": form})
 
 
 @login_required
@@ -131,6 +199,7 @@ def buat(request):
         "duplikat": duplikat,
         "semua_lokasi": Lokasi.objects.all(),
         "semua_kategori": Laporan.KATEGORI,
+        "floor_choices": Laporan.FLOOR_CHOICES,
     })
 
 

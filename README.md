@@ -9,6 +9,7 @@ dan membantu staf menentukan prioritas perbaikan.
 - "Saya juga mengalami" (dukungan) dan peringatan laporan duplikat
 - Skor prioritas otomatis (urgensi, jumlah dukungan, lama menunggu, bonus aksesibilitas)
 - Kode QR per ruangan: scan membuka form dengan lokasi terisi
+- Denah interaktif laporan: gunakan denah lantai D dan skema bersama lantai 1-7 untuk memasang dan melihat pin laporan
 - Dashboard staf: ringkasan statistik, filter/pencarian laporan, upload dokumentasi bukti hasil perbaikan (foto & catatan)
 - Role: mahasiswa, staf (`is_staff`), admin
 

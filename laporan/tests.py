@@ -90,6 +90,63 @@ class LaporanTests(TestCase):
         laporan_lama = Laporan.objects.get(judul="Bocor di ruang 2101")
         self.assertEqual(laporan_lama.lokasi, self.lokasi)
 
+    def test_buat_laporan_dengan_pin_peta(self):
+        self.client.login(username="rani", password="x12345678")
+        response = self.client.post(reverse("buat"), {
+            "lokasi": "Ruang 2101",
+            "kategori": "listrik",
+            "judul": "Lampu rusak dengan pin",
+            "deskripsi": "Lampu mati.",
+            "urgensi": 2,
+            "floor": "D",
+            "map_x": "50.500",
+            "map_y": "20.250",
+        })
+        self.assertEqual(response.status_code, 302)
+        laporan = Laporan.objects.get(judul="Lampu rusak dengan pin")
+        self.assertEqual(laporan.floor, "D")
+        self.assertEqual(float(laporan.map_x), 50.5)
+        self.assertEqual(float(laporan.map_y), 20.25)
+
+        invalid_response = self.client.post(reverse("buat"), {
+            "lokasi": "Ruang 2101",
+            "kategori": "listrik",
+            "judul": "Pin tidak lengkap",
+            "deskripsi": "Koordinat tidak lengkap.",
+            "urgensi": 2,
+            "floor": "D",
+            "map_x": "50.500",
+        })
+        self.assertEqual(invalid_response.status_code, 200)
+        self.assertFalse(Laporan.objects.filter(judul="Pin tidak lengkap").exists())
+
+        out_of_bounds_response = self.client.post(reverse("buat"), {
+            "lokasi": "Ruang 2101",
+            "kategori": "listrik",
+            "judul": "Pin di luar batas",
+            "deskripsi": "Koordinat di luar rentang.",
+            "urgensi": 2,
+            "floor": "D",
+            "map_x": "101",
+            "map_y": "50",
+        })
+        self.assertEqual(out_of_bounds_response.status_code, 200)
+        self.assertFalse(Laporan.objects.filter(judul="Pin di luar batas").exists())
+
+    def test_peta_hanya_mengirim_laporan_berkoordinat(self):
+        self.buat(judul="Tanpa pin")
+        self.buat(judul="Dengan pin", floor="2", map_x="40", map_y="60")
+        response = self.client.get(reverse("daftar_laporan"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [(report["judul"], report["floor"]) for report in response.context["map_reports"]],
+            [("Dengan pin", "2")],
+        )
+        self.assertEqual(
+            [floor for floor, _ in response.context["floor_choices"]],
+            ["D", "1", "2", "3", "4", "5", "6", "7"],
+        )
+
     def test_buat_laporan_ketik_kategori(self):
         self.client.login(username="rani", password="x12345678")
         # 1. Ketik teks label kategori (misal: "AC dan pendingin")
@@ -165,3 +222,162 @@ class LaporanTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn("text/csv", resp["Content-Type"])
         self.assertIn("attachment", resp["Content-Disposition"])
+
+    def test_halaman_halaman_khusus(self):
+        # 1. Halaman publik mendesak & selesai
+        resp_mendesak = self.client.get(reverse("mendesak"))
+        self.assertEqual(resp_mendesak.status_code, 200)
+
+        resp_selesai = self.client.get(reverse("selesai"))
+        self.assertEqual(resp_selesai.status_code, 200)
+
+        # 2. Halaman butuh login (laporan-saya, didukung-saya, profil)
+        self.assertEqual(self.client.get(reverse("laporan_saya")).status_code, 302)
+        self.assertEqual(self.client.get(reverse("didukung_saya")).status_code, 302)
+        self.assertEqual(self.client.get(reverse("profil")).status_code, 302)
+
+        # 3. Setelah login (mahasiswa)
+        self.client.login(username="rani", password="x12345678")
+        self.assertEqual(self.client.get(reverse("laporan_saya")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("didukung_saya")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("profil")).status_code, 200)
+
+    def test_profil_statistik_dan_filter_selesai_hanya_milik_pengguna(self):
+        self.buat(judul="Menunggu", status="dilaporkan")
+        self.buat(judul="Sedang dikerjakan", status="dikerjakan")
+        self.buat(judul="Sudah selesai", status="selesai")
+        Laporan.objects.create(
+            pelapor=self.staf,
+            lokasi=self.lokasi,
+            kategori="ac",
+            judul="Laporan staf selesai",
+            status="selesai",
+        )
+        self.client.login(username="rani", password="x12345678")
+
+        response = self.client.get(reverse("profil"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["total_laporan"], 3)
+        self.assertEqual(response.context["total_proses"], 1)
+        self.assertEqual(response.context["total_selesai"], 1)
+        self.assertContains(response, reverse("laporan_saya") + "?status=selesai")
+
+        selesai_response = self.client.get(reverse("laporan_saya"), {"status": "selesai"})
+        self.assertEqual(
+            [laporan.judul for laporan in selesai_response.context["laporan_list"]],
+            ["Sudah selesai"],
+        )
+
+    def test_edit_profil_memperbarui_nama_dan_email(self):
+        self.client.login(username="rani", password="x12345678")
+        response = self.client.post(reverse("edit_profil"), {
+            "first_name": "Rani",
+            "last_name": "Putri",
+            "email": "rani@example.com",
+        })
+        self.assertRedirects(response, reverse("profil"))
+        self.mhs.refresh_from_db()
+        self.assertEqual(self.mhs.get_full_name(), "Rani Putri")
+        self.assertEqual(self.mhs.email, "rani@example.com")
+
+    def test_staf_langsung_ke_dashboard(self):
+        # 1. Staf login dan diarahkan langsung ke dashboard
+        resp_login = self.client.post(reverse("login"), {
+            "username": "staf",
+            "password": "x12345678"
+        })
+        self.assertRedirects(resp_login, reverse("dashboard"))
+
+        # 2. Staf membuka beranda ('/') langsung diarahkan ke dashboard
+        resp_beranda = self.client.get(reverse("beranda"))
+        self.assertRedirects(resp_beranda, reverse("dashboard"))
+
+        # 3. Staf membuka profil langsung diarahkan ke dashboard
+        resp_profil = self.client.get(reverse("profil"))
+        self.assertRedirects(resp_profil, reverse("dashboard"))
+
+        # 4. Staf membuka laporan-saya langsung diarahkan ke dashboard
+        resp_saya = self.client.get(reverse("laporan_saya"))
+        self.assertRedirects(resp_saya, reverse("dashboard"))
+
+        # 5. Staf selalu diarahkan ke dashboard kerja, tidak ada feed yang menduplikasi dashboard
+        resp_publik = self.client.get(reverse("beranda"), {"publik": "1"})
+        self.assertRedirects(resp_publik, reverse("dashboard"))
+
+    def test_kelola_pengumuman_pemeliharaan(self):
+        from .models import Pengumuman
+
+        # 1. Mahasiswa tidak boleh mengakses halaman pemeliharaan
+        self.client.login(username="rani", password="x12345678")
+        self.assertEqual(self.client.get(reverse("kelola_pengumuman")).status_code, 302)
+
+        # 2. Staf dapat membuka halaman pemeliharaan
+        self.client.login(username="staf", password="x12345678")
+        resp = self.client.get(reverse("kelola_pengumuman"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Publikasi Info Pemeliharaan")
+
+        # 3. Staf menerbitkan info baru
+        resp_post = self.client.post(reverse("kelola_pengumuman"), {
+            "judul": "Pemadaman Listrik Sementara Gedung Fasilkom",
+            "tipe": "pemeliharaan",
+            "isi": "Pemeliharaan panel daya listrik utama pada hari Sabtu pukul 09.00-12.00.",
+            "aktif": "on",
+        })
+        self.assertRedirects(resp_post, reverse("kelola_pengumuman"))
+        p = Pengumuman.objects.get(judul="Pemadaman Listrik Sementara Gedung Fasilkom")
+        self.assertEqual(p.tipe, "pemeliharaan")
+        self.assertTrue(p.aktif)
+
+        # 4. Staf mengedit info tersebut
+        resp_edit_get = self.client.get(reverse("edit_pengumuman", args=[p.pk]))
+        self.assertEqual(resp_edit_get.status_code, 200)
+        self.assertContains(resp_edit_get, "Edit Info Pemeliharaan")
+
+        resp_edit_post = self.client.post(reverse("edit_pengumuman", args=[p.pk]), {
+            "judul": "Pemadaman Listrik Diundur ke Minggu",
+            "tipe": "darurat",
+            "isi": "Jadwal dialihkan ke hari Minggu pukul 13.00-15.00 WIB.",
+            "aktif": "on",
+        })
+        self.assertRedirects(resp_edit_post, reverse("kelola_pengumuman"))
+        p.refresh_from_db()
+        self.assertEqual(p.judul, "Pemadaman Listrik Diundur ke Minggu")
+        self.assertEqual(p.tipe, "darurat")
+
+        # 5. Staf menghapus info pemeliharaan
+        resp_hapus = self.client.post(reverse("hapus_pengumuman", args=[p.pk]))
+        self.assertRedirects(resp_hapus, reverse("kelola_pengumuman"))
+        self.assertFalse(Pengumuman.objects.filter(pk=p.pk).exists())
+
+    def test_lapor_template_tags(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from laporan.templatetags.lapor_tags import (
+            badge_status,
+            badge_urgensi,
+            persentase_penyelesaian,
+            waktu_lalu,
+        )
+
+        now = timezone.now()
+        self.assertEqual(waktu_lalu(now - timedelta(seconds=10)), "Baru saja")
+        self.assertEqual(waktu_lalu(now - timedelta(minutes=5)), "5 menit lalu")
+        self.assertEqual(waktu_lalu(now - timedelta(hours=3)), "3 jam lalu")
+        self.assertEqual(waktu_lalu(now - timedelta(days=2)), "2 hari lalu")
+
+        self.assertIn("s-selesai", badge_status("selesai"))
+        self.assertIn("s-dikerjakan", badge_status("dikerjakan"))
+        self.assertIn("Urgensi Tinggi", badge_urgensi(3))
+        self.assertEqual(persentase_penyelesaian(7, 10), "70.0%")
+        self.assertEqual(persentase_penyelesaian(0, 0), "0%")
+
+    def test_management_command_ringkasan(self):
+        import io
+        from django.core.management import call_command
+
+        out = io.StringIO()
+        call_command("ringkasan_laporan", stdout=out)
+        output = out.getvalue()
+        self.assertIn("RINGKASAN DATA LAPORFASIL KAMPUS", output)
+        self.assertIn("Total Laporan Masuk", output)

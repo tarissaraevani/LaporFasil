@@ -1,10 +1,33 @@
 from django import forms
+from django.contrib.auth.models import User
 from django.utils.text import slugify
 
 from .models import Komentar, Laporan, Lokasi, Pengumuman
 
 
+class ProfileForm(forms.ModelForm):
+    class Meta:
+        model = User
+        fields = ["first_name", "last_name", "email"]
+        labels = {
+            "first_name": "Nama depan",
+            "last_name": "Nama belakang",
+            "email": "Email",
+        }
+        widgets = {
+            "first_name": forms.TextInput(attrs={"autocomplete": "given-name"}),
+            "last_name": forms.TextInput(attrs={"autocomplete": "family-name"}),
+            "email": forms.EmailInput(attrs={"autocomplete": "email"}),
+        }
+
+
 class LaporanForm(forms.ModelForm):
+    floor = forms.ChoiceField(
+        choices=Laporan.FLOOR_CHOICES,
+        label="Lantai",
+        initial="D",
+        required=False,
+    )
     lokasi = forms.CharField(
         label="Lokasi",
         widget=forms.TextInput(attrs={
@@ -31,8 +54,15 @@ class LaporanForm(forms.ModelForm):
 
     class Meta:
         model = Laporan
-        fields = ["lokasi", "kategori", "judul", "deskripsi", "foto", "urgensi", "is_anonim"]
-        widgets = {"deskripsi": forms.Textarea(attrs={"rows": 3})}
+        fields = [
+            "lokasi", "kategori", "judul", "deskripsi", "foto", "urgensi",
+            "is_anonim", "floor", "map_x", "map_y",
+        ]
+        widgets = {
+            "deskripsi": forms.Textarea(attrs={"rows": 3}),
+            "map_x": forms.HiddenInput(),
+            "map_y": forms.HiddenInput(),
+        }
 
     def __init__(self, *args, **kwargs):
         initial = kwargs.get("initial", {})
@@ -159,6 +189,22 @@ class LaporanForm(forms.ModelForm):
             counter += 1
 
         return Lokasi.objects.create(kode=slug, nama=nama, gedung=gedung)
+
+    def clean_floor(self):
+        return self.cleaned_data.get("floor") or "D"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        map_x = cleaned_data.get("map_x")
+        map_y = cleaned_data.get("map_y")
+
+        if (map_x is None) != (map_y is None):
+            raise forms.ValidationError("Pilih titik lokasi pada peta atau kosongkan pin.")
+        if map_x is not None and not 0 <= map_x <= 100:
+            raise forms.ValidationError("Posisi pin horizontal harus berada di antara 0 dan 100.")
+        if map_y is not None and not 0 <= map_y <= 100:
+            raise forms.ValidationError("Posisi pin vertikal harus berada di antara 0 dan 100.")
+        return cleaned_data
 
 
 class PerbaikanForm(forms.ModelForm):

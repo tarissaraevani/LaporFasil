@@ -1,7 +1,67 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Buat Laporan - LaporFasil{% endblock %}
 
 {% block content %}
+<style>
+.lapor-badge-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(190, 242, 100, 0.12);
+  border: 1px solid rgba(190, 242, 100, 0.3);
+  padding: 4px 14px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #BEF264;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 12px;
+}
+[data-theme="light"] .lapor-badge-top {
+  background: #EAF0EC;
+  border-color: rgba(13, 148, 136, 0.28);
+  color: #0F766E;
+}
+.lapor-form-card {
+  padding: 28px;
+  background: radial-gradient(ellipse 85% 60% at 80% 110%, rgba(45, 212, 191, 0.16), rgba(163, 230, 53, 0.08) 50%, transparent 78%), var(--card-bg);
+  border: 1px solid var(--ln);
+}
+[data-theme="light"] .lapor-form-card {
+  background: radial-gradient(ellipse 85% 60% at 80% 110%, rgba(45, 212, 191, 0.1), rgba(163, 230, 53, 0.08) 50%, transparent 78%), #FFFFFF;
+}
+.lapor-form-card input[type="text"],
+.lapor-form-card select,
+.lapor-form-card textarea {
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  color: var(--input-text);
+  border-radius: 12px;
+  padding: 11px 14px;
+}
+.lapor-form-card input[type="text"]:focus,
+.lapor-form-card select:focus,
+.lapor-form-card textarea:focus {
+  border-color: #BEF264;
+  box-shadow: 0 0 0 3px rgba(190, 242, 100, 0.18);
+}
+[data-theme="light"] .lapor-form-card input[type="text"]:focus,
+[data-theme="light"] .lapor-form-card select:focus,
+[data-theme="light"] .lapor-form-card textarea:focus {
+  border-color: #0D9488;
+  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.14);
+}
+.lapor-form-card input[type="file"] {
+  padding: 10px 12px;
+  border: 1px dashed rgba(45, 212, 191, 0.4);
+  background: rgba(45, 212, 191, 0.05);
+  border-radius: 12px;
+  color: var(--mu);
+}
+</style>
+
 <div style="max-width: 640px; margin: auto;">
   <h1 style="margin-bottom: 8px;">Buat Laporan Kampus</h1>
   <p class="mu" style="margin-bottom: 20px;">Laporkan fasilitas rusak, tempat kotor/sampah, potensi bahaya keamanan, atau kendala sarana lainnya di kampus.</p>
@@ -39,6 +99,22 @@
     
     {{ form.as_p }}
 
+    <div style="margin: 20px 0;">
+      <label for="report-location-map" style="display: block; font-weight: 700; margin-bottom: 6px;">Tandai lokasi isu pada denah <span class="mu" style="font-weight: 400;">(opsional)</span></label>
+      <p class="mu" style="margin: 0 0 10px;">Pilih lantai, lalu klik denah untuk memasang pin. Laporan tanpa pin tetap bisa dikirim, tetapi tidak akan muncul di peta laporan.</p>
+      <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:6px;">
+        <button type="button" class="btn sm alt" data-pin-zoom="-1" aria-label="Perkecil denah">−</button>
+        <button type="button" class="btn sm alt" data-pin-zoom="1" aria-label="Perbesar denah">+</button>
+      </div>
+      <div class="report-floor-plan-scroll" style="border: 1px solid var(--ln); border-radius: 12px; overflow: auto; background:#fafbf7;">
+        <svg id="report-location-map" role="img" aria-label="Pilih lokasi laporan pada denah" style="display:block; width:100%; min-width:690px; height:auto;"></svg>
+      </div>
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px;">
+        <small id="report-location-coordinates" class="mu">Belum ada pin lokasi.</small>
+        <button id="clear-report-location" type="button" class="btn sm alt">Hapus Pin</button>
+      </div>
+    </div>
+
     <!-- DATALIST UNTUK AUTOCOMPLETE KETIK LOKASI -->
     <datalist id="daftar-lokasi">
       {% for lok in semua_lokasi %}
@@ -60,4 +136,71 @@
     </div>
   </form>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{% static 'laporan/maps/floor-plans.js' %}"></script>
+<script>
+  (function () {
+    const svg = document.getElementById("report-location-map");
+    if (!svg || !window.LaporFasilFloorPlans) return;
+    const floorSelect = document.getElementById("id_floor");
+    const xInput = document.getElementById("id_map_x");
+    const yInput = document.getElementById("id_map_y");
+    const coordinates = document.getElementById("report-location-coordinates");
+    let zoom = 1;
+
+    function renderMap() {
+      const hasPin = xInput.value !== "" && yInput.value !== "";
+      const pin = hasPin ? { x: Number(xInput.value), y: Number(yInput.value) } : null;
+      window.LaporFasilFloorPlans.render(svg, floorSelect.value, [], pin, function () {});
+      svg.style.width = (zoom * 100) + "%";
+    }
+
+    function setPin(event) {
+      const point = svg.createSVGPoint();
+      point.x = event.clientX;
+      point.y = event.clientY;
+      const transformed = point.matrixTransform(svg.getScreenCTM().inverse());
+      const viewBox = svg.viewBox.baseVal;
+      const x = Math.max(0, Math.min(100, transformed.x / viewBox.width * 100));
+      const y = Math.max(0, Math.min(100, transformed.y / viewBox.height * 100));
+      xInput.value = x.toFixed(3);
+      yInput.value = y.toFixed(3);
+      coordinates.textContent = "Pin lokasi dipilih pada " + floorSelect.options[floorSelect.selectedIndex].text + ".";
+      renderMap();
+    }
+
+    floorSelect.addEventListener("change", function () {
+      zoom = 1;
+      xInput.value = "";
+      yInput.value = "";
+      coordinates.textContent = "Belum ada pin lokasi.";
+      renderMap();
+    });
+
+    svg.addEventListener("click", function (event) {
+      setPin(event);
+    });
+
+    document.getElementById("clear-report-location").addEventListener("click", function () {
+      xInput.value = "";
+      yInput.value = "";
+      coordinates.textContent = "Belum ada pin lokasi.";
+      renderMap();
+    });
+
+    document.querySelectorAll("[data-pin-zoom]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        zoom = Math.max(.75, Math.min(2, zoom + Number(button.dataset.pinZoom) * .25));
+        svg.style.width = (zoom * 100) + "%";
+      });
+    });
+
+    if (xInput.value !== "" && yInput.value !== "") {
+      coordinates.textContent = "Pin lokasi dipilih pada " + floorSelect.options[floorSelect.selectedIndex].text + ".";
+    }
+    renderMap();
+  })();
+</script>
 {% endblock %}
