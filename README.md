@@ -42,6 +42,15 @@ digunakan untuk menjalankan server setelah virtual environment `.venv` dibuat
 dan dependensi terpasang seperti langkah di atas. `run.bat` tidak membuat
 virtual environment atau memasang dependensi secara otomatis.
 
+### Database Neon
+
+Jika `DATABASE_URL` tersedia di `.env`, Django menggunakannya sebagai database
+utama. Perbarui variabel Neon dengan `neon env pull --service postgres --file .env`.
+Tanpa `DATABASE_URL`, aplikasi tetap menggunakan `db.sqlite3`.
+`DATABASE_URL` Neon yang pooled digunakan untuk trafik aplikasi, sedangkan
+`DATABASE_URL_UNPOOLED` tersedia untuk pekerjaan yang membutuhkan koneksi
+langsung, seperti migrasi.
+
 Akun demo:
 - **Admin**: `admin` / `admin12345` (Akses penuh & Django admin di `/admin/`)
 - **Staf**: `staf` / `staf12345` (Dashboard staf, ubah status, cetak QR, upload perbaikan)

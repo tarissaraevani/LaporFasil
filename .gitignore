@@ -9,3 +9,5 @@ __pycache__/
 .venv/
 .env
 *.zip
+.neon
+node_modules/
